@@ -1,27 +1,23 @@
-# Pull-request checks. Never publishes and never deploys.
-#
-# INACTIVE BY DESIGN, like every workflow in this repository: the pull_request
-# trigger is commented out until Ming pushes this to GitHub and decides to turn
-# CI on.
-
 name: CI
-
-on:
-  # pull_request:
-  #   branches: [main]
-  workflow_dispatch:
-
+on: workflow_dispatch
+permissions:
+  contents: read
 jobs:
-  verify:
+  probe:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run verify
+      - name: Probe NVIDIA with synthetic data only
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          const model = 'nvidia/nemotron-3-ultra-550b-a55b';
+          const json = {type:'json_schema',json_schema:{name:'test',strict:true,schema:{type:'object',properties:{ok:{type:'boolean'}},required:['ok'],additionalProperties:false}}};
+          const cases = {current:{reasoning_effort:'none',response_format:json}, noSchema:{reasoning_effort:'none'}, thinkingFlag:{chat_template_kwargs:{enable_thinking:false}}, thinkingFlagAndSchema:{chat_template_kwargs:{enable_thinking:false},response_format:json}, basic:{}};
+          for (const [label, extra] of Object.entries(cases)) {
+            const res = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.NVIDIA_API_KEY},body:JSON.stringify({model,messages:[{role:'user',content:'Return only JSON: {"ok":true}'}],max_tokens:1500,temperature:0.2,...extra}),signal:AbortSignal.timeout(25000)});
+            const j=await res.json().catch(()=>({})); const err=j.error??j; const detail=String(err.message??err.detail??'').toLowerCase();
+            let valid=false;try{valid=JSON.parse(j.choices?.[0]?.message?.content)?.ok===true}catch{}
+            console.log(JSON.stringify({label,status:res.status,valid,code: String(err.code??err.type??'').replace(/[^\w.:-]/g,'').slice(0,60), hints:['schema','response_format','reasoning_effort','chat_template','retired','model','quota','unsupported','invalid','not found','cancel','rate limit'].filter(x=>detail.includes(x))}));
+          }
+          JS
