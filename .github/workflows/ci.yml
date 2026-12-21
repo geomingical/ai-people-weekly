@@ -6,13 +6,21 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect NVIDIA model availability
+      - name: Probe hosted alternatives with synthetic data
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
           node --input-type=module <<'JS'
-          const headers={Authorization:'Bearer '+process.env.NVIDIA_API_KEY};
-          const r=await fetch('https://integrate.api.nvidia.com/v1/models',{headers,signal:AbortSignal.timeout(20000)});
-          const d=await r.json().catch(()=>({})); const ids=(d.data??[]).map(x=>x.id);
-          console.log(JSON.stringify({status:r.status,count:ids.length,candidates:ids.filter(x=>/nemotron|qwen|mistral|gpt-oss/i.test(x)).slice(0,60)}));
+          const json={type:'json_schema',json_schema:{name:'test',strict:true,schema:{type:'object',properties:{ok:{type:'boolean'}},required:['ok'],additionalProperties:false}}};
+          const cases={plain:{},schema:{response_format:json},noThinking:{chat_template_kwargs:{enable_thinking:false}},noThinkingSchema:{chat_template_kwargs:{enable_thinking:false},response_format:json},effortNone:{reasoning_effort:'none'},effortSchema:{reasoning_effort:'none',response_format:json}};
+          for(const model of ['nvidia/nemotron-3.5-lightning-30b-a3b','nvidia/nemotron-3.5-super-vl-120b-a12b','qwen/qwen4-35b-a3b','nvidia/nemotron-3.5-decision-8b']){
+            for(const [variant,extra] of Object.entries(cases)){
+              try{
+                const res=await fetch('https://integrate.api.nvidia.com/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.NVIDIA_API_KEY},body:JSON.stringify({model,messages:[{role:'user',content:'Return only JSON: {"ok":true}'}],max_tokens:1500,temperature:0.2,...extra}),signal:AbortSignal.timeout(12000)});
+                const j=await res.json().catch(()=>({})); let valid=false;
+                try{valid=JSON.parse(j.choices?.[0]?.message?.content)?.ok===true}catch{}
+                console.log(JSON.stringify({model,variant,status:res.status,valid}));
+              }catch{console.log(JSON.stringify({model,variant,status:'timeout'}))}
+            }
+          }
           JS
