@@ -14,9 +14,11 @@ jobs:
           const model = 'nvidia/nemotron-3-ultra-550b-a55b';
           const json = {type:'json_schema',json_schema:{name:'test',strict:true,schema:{type:'object',properties:{ok:{type:'boolean'}},required:['ok'],additionalProperties:false}}};
           const cases = {current:{reasoning_effort:'none',response_format:json}, noSchema:{reasoning_effort:'none'}, thinkingFlag:{chat_template_kwargs:{enable_thinking:false}}, thinkingFlagAndSchema:{chat_template_kwargs:{enable_thinking:false},response_format:json}, basic:{}};
-          for (const [label, extra] of Object.entries(cases)) {
-            const res = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.NVIDIA_API_KEY},body:JSON.stringify({model,messages:[{role:'user',content:'Return only JSON: {"ok":true}'}],max_tokens:1500,temperature:0.2,...extra}),signal:AbortSignal.timeout(25000)});
-            const j=await res.json().catch(()=>({})); const err=j.error??j; const detail=String(err.message??err.detail??'').toLowerCase();
+          const variants = Object.entries(cases).filter(([l])=>l==='basic').map(([l,v])=>[model,v]);
+          variants.push(['nvidia/nemotron-3-super-120b-a12b',{reasoning_effort:'none',response_format:json}],['nvidia/nemotron-3-super-120b-a12b',{chat_template_kwargs:{enable_thinking:false}}],['nvidia/nemotron-3-nano-30b-a3b',{reasoning_effort:'none',response_format:json}],['nvidia/nemotron-3-nano-30b-a3b',{chat_template_kwargs:{enable_thinking:false}}]);
+          for (const [label, extra] of variants) {
+            const res = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.NVIDIA_API_KEY},body:JSON.stringify({model:label,messages:[{role:'user',content:'Return only JSON: {"ok":true}'}],max_tokens:1500,temperature:0.2,...extra}),signal:AbortSignal.timeout(25000)});
+            const j=await res.json().catch(()=>({})); const err=j.error??j; const detail=String(err.message??err.detail??(typeof err==='string'?err:'')).toLowerCase();
             let valid=false;try{valid=JSON.parse(j.choices?.[0]?.message?.content)?.ok===true}catch{}
             console.log(JSON.stringify({label,status:res.status,valid,code: String(err.code??err.type??'').replace(/[^\w.:-]/g,'').slice(0,60), hints:['schema','response_format','reasoning_effort','chat_template','retired','model','quota','unsupported','invalid','not found','cancel','rate limit'].filter(x=>detail.includes(x))}));
           }
