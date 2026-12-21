@@ -3,24 +3,37 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  probe:
+  verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe hosted alternatives with synthetic data
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Validate replacement with one editorial batch
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
-          node --input-type=module <<'JS'
-          const json={type:'json_schema',json_schema:{name:'test',strict:true,schema:{type:'object',properties:{ok:{type:'boolean'}},required:['ok'],additionalProperties:false}}};
-          const cases={plain:{},schema:{response_format:json},noThinking:{chat_template_kwargs:{enable_thinking:false}},noThinkingSchema:{chat_template_kwargs:{enable_thinking:false},response_format:json},effortNone:{reasoning_effort:'none'},effortSchema:{reasoning_effort:'none',response_format:json}};
-          for(const model of ['nvidia/nemotron-3.5-lightning-30b-a3b','nvidia/nemotron-3.5-super-vl-120b-a12b','qwen/qwen4-35b-a3b','nvidia/nemotron-3.5-decision-8b']){
-            for(const [variant,extra] of Object.entries(cases)){
-              try{
-                const res=await fetch('https://integrate.api.nvidia.com/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+process.env.NVIDIA_API_KEY},body:JSON.stringify({model,messages:[{role:'user',content:'Return only JSON: {"ok":true}'}],max_tokens:1500,temperature:0.2,...extra}),signal:AbortSignal.timeout(12000)});
-                const j=await res.json().catch(()=>({})); let valid=false;
-                try{valid=JSON.parse(j.choices?.[0]?.message?.content)?.ok===true}catch{}
-                console.log(JSON.stringify({model,variant,status:res.status,valid}));
-              }catch{console.log(JSON.stringify({model,variant,status:'timeout'}))}
-            }
-          }
-          JS
+          cat > pipeline/src/.model-smoke.ts <<'TS'
+          import { readFileSync } from 'node:fs';
+          import { classifyAll } from './classify-agent';
+          import { buildProviders } from './summarize/providers';
+          const c=JSON.parse(readFileSync('pipeline/config/agents.json','utf8'));
+          const {providers}=buildProviders(c.summarizer,process.env);
+          if(providers.length!==1 || providers[0].id!=='nvidia') throw Error('NVIDIA unavailable');
+          const cases=[
+          ['AI chatbot use and loneliness','Randomized experiment with 80 adults measured loneliness after four weeks of AI chatbot companionship.',true],
+          ['An LLM benchmark for sycophancy','We submitted 400 prompts to eight AI models and measured how frequently the models changed their answers. No participants or human outcomes were studied.',false],
+          ['Generative AI and cognitive offloading','Interviews with 35 office workers analyzed how repeated reliance on a generative AI assistant affected independent critical thinking.',true],
+          ['AI and math achievement','A classroom trial assessed only math test scores after automated AI tutoring.',false],
+          ] as const;
+          const items=Array.from({length:12},(_,i)=>{const [title,excerpt]=cases[i%4];return {id:String(i),title,excerpt,sourceName:'Synthetic test'}} );
+          const r=await classifyAll(items,providers,{sleep:async()=>{}});
+          const matches=items.filter((x,i)=>r.decisions.get(x.id)?.relevant===cases[i%4][2]).length;
+          console.log(JSON.stringify({statuses:r.attempts.map(x=>x.status),undecided:r.undecided.length,matches}));
+          if(r.undecided.length || matches!==12) process.exitCode=1;
+          TS
+          npx tsx pipeline/src/.model-smoke.ts
