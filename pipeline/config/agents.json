@@ -5,10 +5,10 @@
     "maxOutputTokens": 2000,
     "providers": [
       {
-        "_note": "Primary. The education site has produced acceptable Traditional Chinese on this model for weeks; reasoningEffort 'none' is not optional - without it the model returns a page of reasoning prose and no JSON, and the whole batch fails.",
+        "_note": "Primary replacement for Nemotron 3 Ultra, which returned HTTP 400 even for a minimal request. GitHub Actions probe verified this model accepts JSON Schema with reasoning effort none.",
         "id": "nvidia",
         "baseUrl": "https://integrate.api.nvidia.com/v1",
-        "model": "nvidia/nemotron-3-ultra-550b-a55b",
+        "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
         "apiKeyEnv": [
           "NVIDIA_API_KEY"
         ],
